@@ -548,29 +548,31 @@ class Log
 
     // ── caller capture ───────────────────────────────────────────────
 
-    private const OWN_FRAMES = ['callerName', 'buildEvent', 'emit', 'debug', 'info', 'warning', 'error', 'critical'];
-
     public static function callerName(int $levelsBack = 0): ?string
     {
         try {
             $frames = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS);
-            // The logger's own frames are always skipped. `$levelsBack` then
-            // skips that many ADDITIONAL application frames above the direct
-            // caller, so a logging wrapper can pass levelsBack: 1 and have the
-            // log name its own caller. Walking past the top yields null, never
-            // an error. Default 0 is the original behaviour.
+            // The logger's own frames - every method of this class - are always
+            // skipped, identified by CLASS rather than by function name, so an
+            // application wrapper method itself named info()/error() is never
+            // mistaken for a logger frame. `$levelsBack` then skips that many
+            // ADDITIONAL application frames above the direct caller, so a logging
+            // wrapper can pass levelsBack: 1 and have the log name its own caller.
+            // A non-positive value is treated as 0 and the caller name is still
+            // resolved, never dropped. Walking past the top yields null, never an
+            // error. Default 0 is the original behaviour.
             $skip = $levelsBack > 0 ? $levelsBack : 0;
-            $cap = min(16 + $skip, count($frames));
+            $cap = min(64 + $skip, count($frames));
             for ($i = 0; $i < $cap; $i++) {
                 $frame = $frames[$i] ?? null;
                 if ($frame === null) {
                     return null;
                 }
-                $function = $frame['function'] ?? null;
-                if ($function === null || $function === '') {
+                if (($frame['class'] ?? '') === self::class) {
                     continue;
                 }
-                if (in_array($function, self::OWN_FRAMES, true)) {
+                $function = $frame['function'] ?? null;
+                if ($function === null || $function === '') {
                     continue;
                 }
                 if ($skip > 0) {

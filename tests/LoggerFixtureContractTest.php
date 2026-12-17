@@ -67,6 +67,52 @@ function loggerfixture_log_off_the_top(): void
     Log::info('off the top', [], levelsBack: 999);
 }
 
+// ── point-02 review: own frames found by CLASS, never by function name ──
+
+// A wrapper METHOD named exactly like a log method, on a NON-Log class: its
+// frame must not be mistaken for a logger frame (levelsBack: 1 stamps the
+// wrapper's own caller).
+class LoggerFixtureAppLog
+{
+    public static function info(string $message): void
+    {
+        Log::info($message, [], levelsBack: 1);  // stamp my caller, not me
+    }
+}
+
+function loggerfixture_take_a_chance(): void
+{
+    LoggerFixtureAppLog::info('through a same-named wrapper');
+}
+
+// An application METHOD whose name coincidentally clashes with a level name:
+// it must still be STAMPED, never skipped as a logger frame.
+class LoggerFixtureApp
+{
+    public static function error(): void
+    {
+        Log::info('named like a level');
+    }
+}
+
+// Three real application wrapper frames, skipped by levelsBack: 3.
+function loggerfixture_w1(string $message): void { Log::info($message, [], levelsBack: 3); }
+function loggerfixture_w2(string $message): void { loggerfixture_w1($message); }
+function loggerfixture_w3(string $message): void { loggerfixture_w2($message); }
+function loggerfixture_gimme(): void { loggerfixture_w3('deep'); }
+
+// A non-positive depth must name the DIRECT caller, never drop it.
+function loggerfixture_super_trouper(): void
+{
+    Log::info('negative depth', [], levelsBack: -3);
+}
+
+// A context field literally named levels_back stays DATA, not the override.
+function loggerfixture_dancing_queen(): void
+{
+    Log::info('payload', ['levels_back' => 7]);
+}
+
 class LoggerFixtureContractTest extends TestCase
 {
     private string $tempDir;
@@ -566,6 +612,53 @@ class LoggerFixtureContractTest extends TestCase
         $entry = json_decode($this->linesOf($this->tempDir . '/tina4.log')[0], true);
         $this->assertSame('off the top', $entry['message']);
         $this->assertArrayNotHasKey('function', $entry);  // walked off the top: no name, no crash
+    }
+
+    public function testAWrapperMethodNamedLikeALogMethodIsNotALoggerFrame(): void
+    {
+        putenv('TINA4_LOG_FUNC=true');
+        Log::configure(format: 'json', output: 'file', logDir: $this->tempDir);
+        loggerfixture_take_a_chance();
+        $entry = json_decode($this->linesOf($this->tempDir . '/tina4.log')[0], true);
+        $this->assertSame('loggerfixture_take_a_chance', $entry['function']);  // the wrapper's caller
+        $this->assertNotSame('info', $entry['function']);                      // not the wrapper method itself
+    }
+
+    public function testAnApplicationFunctionNamedLikeALogMethodIsStillStamped(): void
+    {
+        putenv('TINA4_LOG_FUNC=true');
+        Log::configure(format: 'json', output: 'file', logDir: $this->tempDir);
+        LoggerFixtureApp::error();
+        $entry = json_decode($this->linesOf($this->tempDir . '/tina4.log')[0], true);
+        $this->assertSame('error', $entry['function']);  // stamped, not skipped as a logger frame
+    }
+
+    public function testCallerDepthCountsSeveralRealWrapperFrames(): void
+    {
+        putenv('TINA4_LOG_FUNC=true');
+        Log::configure(format: 'json', output: 'file', logDir: $this->tempDir);
+        loggerfixture_gimme();
+        $entry = json_decode($this->linesOf($this->tempDir . '/tina4.log')[0], true);
+        $this->assertSame('loggerfixture_gimme', $entry['function']);  // three application frames skipped
+    }
+
+    public function testANegativeCallerDepthNamesTheDirectCaller(): void
+    {
+        putenv('TINA4_LOG_FUNC=true');
+        Log::configure(format: 'json', output: 'file', logDir: $this->tempDir);
+        loggerfixture_super_trouper();
+        $entry = json_decode($this->linesOf($this->tempDir . '/tina4.log')[0], true);
+        $this->assertSame('loggerfixture_super_trouper', $entry['function']);  // direct caller, never dropped
+    }
+
+    public function testAContextFieldNamedLevelsBackStaysData(): void
+    {
+        putenv('TINA4_LOG_FUNC=true');
+        Log::configure(format: 'json', output: 'file', logDir: $this->tempDir);
+        loggerfixture_dancing_queen();
+        $entry = json_decode($this->linesOf($this->tempDir . '/tina4.log')[0], true);
+        $this->assertSame('loggerfixture_dancing_queen', $entry['function']);  // the field did not shift the frame
+        $this->assertSame(7, $entry['context']['levels_back']);                // preserved as data
     }
 
     public function testNativeScalarMessagesUseJsonSpelling(): void
